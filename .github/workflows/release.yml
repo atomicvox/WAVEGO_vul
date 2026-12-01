@@ -154,10 +154,73 @@ jobs:
           name: wavego-esp32-firmware
           path: dist/wavego-esp32-*
 
+  espcam-firmware:
+    name: ESP32-CAM firmware (PlatformIO)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: espcam
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/.cache
+            ~/.platformio/packages
+            ~/.platformio/platforms
+          key: pio-cam-${{ runner.os }}-${{ hashFiles('espcam/platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install platformio "esptool~=4.8"
+
+      - name: Build (release)
+        run: pio run -e esp32cam
+
+      - name: Collect flashable artifacts + manifest
+        run: |
+          VERSION="$(echo "${GITHUB_REF_NAME}" | sed 's/[^A-Za-z0-9._-]/-/g')"
+          OUT="../../dist"
+          mkdir -p "${OUT}"
+          B=.pio/build/esp32cam
+          cp "${B}/bootloader.bin"   "${OUT}/wavego-espcam-${VERSION}-bootloader.bin"
+          cp "${B}/partitions.bin"   "${OUT}/wavego-espcam-${VERSION}-partitions.bin"
+          BOOT_APP0="${B}/boot_app0.bin"
+          if [ ! -f "${BOOT_APP0}" ]; then
+            BOOT_APP0="$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
+          fi
+          cp "${BOOT_APP0}"          "${OUT}/wavego-espcam-${VERSION}-boot_app0.bin"
+          cp "${B}/firmware.bin"     "${OUT}/wavego-espcam-${VERSION}-firmware.bin"
+          cat > "${OUT}/wavego-espcam-${VERSION}-flash-manifest.txt" <<EOF
+          WAVEGO ESP32-CAM flash manifest (${VERSION})
+          Chip: ESP32 (esp32cam module) - flash over U0 (GPIO1/3) first,
+          then wire GPIO1/3 to the robot. Joins the robot AP (WAVEGO) and
+          streams MJPEG on port 81; UART115200 carries ping/status/res.
+
+          esptool write_flash \
+            0x1000  wavego-espcam-${VERSION}-bootloader.bin \
+            0x8000  wavego-espcam-${VERSION}-partitions.bin \
+            0xe000  wavego-espcam-${VERSION}-boot_app0.bin \
+            0x10000 wavego-espcam-${VERSION}-firmware.bin
+          EOF
+          (cd "${OUT}" && sha256sum wavego-espcam-${VERSION}-* > "wavego-espcam-${VERSION}-SHA256SUMS.txt")
+          ls -la "${OUT}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wavego-espcam-firmware
+          path: dist/wavego-espcam-*
+
   github-release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [agent-linux, esp32-firmware]
+    needs: [agent-linux, esp32-firmware, espcam-firmware]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
