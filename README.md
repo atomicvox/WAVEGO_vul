@@ -49,7 +49,7 @@ The upper computer communicates with the lower computer (the robot's driver base
 - [Sending Commands](#sending-commands)
 - [Creating Custom Actions](#creating-custom-actions)
 - [Camera Installation and Usage](#camera-installation-and-usage)
-- [Transport Fallback and ESP32-CAM](#transport-fallback-and-espcam)
+- [Transport Fallback and ESP32-CAM](#transport-fallback-and-esp32-cam)
 - [Onboard Services & API](#onboard-services--api)
 - [Embodied agent](#embodied-agent)
 
@@ -329,7 +329,7 @@ anything.
 
 > **No UART cable?** The Pi falls back to the ESP32's own WiFi AP: same
 > JSON commands over `POST /api/cmd` (`ESP32_WIFI_URL`, default
-> `http://192.168.4.1`) — see [Transport Fallback and ESP32-CAM](#transport-fallback-and-espcam).
+> `http://192.168.4.1`) — see [Transport Fallback and ESP32-CAM](#transport-fallback-and-esp32-cam).
 
 
 The RPi talks to the ESP32 lower computer over a 3-wire UART link using the mainboard's 2×5P expansion port:
