@@ -133,6 +133,7 @@ Every command is one JSON object with a `"T"` type field. Full reference with pa
 - **`wavego_pro_instruction_table.xlsx`** — 3 sheets: Instruction Table (48 commands), Feedback (telemetry), Unused Code audit
 - **`wavego_pro_instruction_table.json`** — same data, machine-readable
 - Waveshare wiki: [JSON Command Set](https://www.waveshare.com/wiki/WAVEGO_Pro#JSON_Command_Set) (documents the T:101–107 basics)
+- **T:901 / T:902** — external ESP32-CAM status / stream resolution, new in v0.4.1 (protocol: [`espcam/README.md`](./espcam/README.md); pending addition to the table files)
 
 ## Install from the release (recommended)
 
@@ -140,7 +141,7 @@ Prebuilt, CI-tested artifacts — no compilation, no dependency hunting. Downloa
 [latest release page](https://github.com/calamity10110/WAVEGO_vul/releases/latest) and set the
 tag once (the examples below use it everywhere):
 
-    V=v0.3.1        # check the latest tag on the releases page
+    V=v0.4.1        # check the latest tag on the releases page
 
 ### 1. Flash the ESP32 mainboard (from a PC)
 
@@ -157,6 +158,19 @@ then flash the four release binaries with the offsets from
       0x10000 wavego-esp32-${V}-firmware.bin
 
 (Use `COM3` etc. on Windows instead of `/dev/ttyUSB0`.) Reconnect the Pi UART afterwards.
+
+### 1b. Flash the optional ESP32-CAM (from a PC)
+
+Only if you run the external camera module. Flash it **before** wiring
+(U0/GPIO1/3 is the flashing port), using the offsets from
+`wavego-espcam-${V}-flash-manifest.txt` (also shipped in every release):
+
+    esptool.py --chip esp32 --port /dev/ttyUSB0 write_flash       0x1000  wavego-espcam-${V}-bootloader.bin       0x8000  wavego-espcam-${V}-partitions.bin       0xe000  wavego-espcam-${V}-boot_app0.bin       0x10000 wavego-espcam-${V}-firmware.bin
+
+Then power the module from the robot and wire GPIO1/3 + GND to the main
+ESP32; it joins the `WAVEGO` AP and streams MJPEG on port 81. Without the
+module everything else works unchanged — the dashboard falls back to the
+Pi camera. Details: [`espcam/README.md`](./espcam/README.md).
 This firmware is built on Arduino core 3.x — the stock Waveshare firmware is 2.x-era, so
 flashing back to stock later requires a full reflash, not an incremental update.
 
@@ -289,6 +303,8 @@ anything.
 - **Web UI** (`:5000`) — Control pad, Dashboard, Telemetry (with a gait-engine card),
   Joystick, Gait tuning (live IK params + the T:117 engine card),
   Settings, Photos/Videos; the JSON console sends raw commands to the ESP32.
+  Camera badge: an `ESP32-CAM` chip over the video means the external
+  module is feeding the view (`camera.espcam_url` pins one explicitly).
 - **Agent dashboard** (`:8000`, token printed on first `agent/run.sh`) — start/stop the
   embodied agent, watch the audit tail, ESTOP.
 - **Voice** (after `install_voice.sh`) — *forward / back / turn left / turn right /
@@ -310,6 +326,12 @@ anything.
 - First tests on a stand (belly supported, feet off the ground), then on a leash.
 
 ## Connect the Raspberry Pi to the ESP32 Mainboard
+
+> **No UART cable?** The Pi falls back to the ESP32's own WiFi AP: same
+> JSON commands over `POST /api/cmd` (`ESP32_WIFI_URL`, default
+> `http://192.168.4.1`) — see [Transport Fallback and ESP32-CAM](#transport-fallback-and-espcam).
+
+
 The RPi talks to the ESP32 lower computer over a 3-wire UART link using the mainboard's 2×5P expansion port:
 
 | Mainboard expansion pin | Raspberry Pi GPIO |
