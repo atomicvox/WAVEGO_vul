@@ -24,6 +24,17 @@ FilesCtrl filesCtrl;
 ScreenCtrl screenCtrl;
 Wireless wireless;
 
+// ---------------------------------------------------------------------------
+// ESP32-CAM link state: control/status over UART2, video over WiFi.
+// The external camera module joins this robot's AP and announces its IP
+// here; T:901 reports it, T:902 pushes a resolution change to the cam.
+// ---------------------------------------------------------------------------
+HardwareSerial SerialCam(2);
+String camIp;
+bool camPresent = false;
+unsigned long camLastSeenMs = 0;
+unsigned long lastUartRxMs = 0;
+
 int ServoMiddlePWM[12];
 int jointsCurrentPos[12];
 void jsonCmdReceiveHandler(const JsonDocument& jsonCmdInput);
@@ -55,6 +66,45 @@ void webCtrlServer(){
     jsonCmdReceive.clear();
   });
 
+  // Metadata API — identical JSON over WiFi and UART: the RPi transport
+  // fallback probes GET /api/status and posts commands to POST /api/cmd
+  // (raw JSON body, same handler, same feedback JSON as a UART line).
+  server.on("/api/status", HTTP_GET, []() {
+    JsonDocument st;
+    st["firmware"] = "wavego-pro";
+    st["uptime_ms"] = millis();
+    st["free_heap"] = ESP.getFreeHeap();
+    wifi_mode_t wmode = WIFI_MODE_NULL;
+    esp_wifi_get_mode(&wmode);
+    st["wifi_mode"] = (int)wmode;
+    st["ap_ip"] = WiFi.softAPIP().toString();
+    st["uart_age_ms"] = lastUartRxMs ? (millis() - lastUartRxMs) : 0;
+    st["transport"] =
+        (lastUartRxMs != 0 && millis() - lastUartRxMs < 3000) ? "uart" : "idle";
+    JsonObject cam = st["cam"].to<JsonObject>();
+    cam["present"] = camPresent;
+    cam["ip"] = camIp;
+    cam["age_ms"] = camPresent ? (millis() - camLastSeenMs) : 0;
+    String out;
+    serializeJson(st, out);
+    server.send(200, "application/json", out);
+  });
+
+  server.on("/api/cmd", HTTP_POST, []() {
+    String body = server.arg("plain");
+    DeserializationError e = deserializeJson(jsonCmdReceive, body);
+    if (e != DeserializationError::Ok) {
+      server.send(400, "application/json", "{\"error\":\"invalid json\"}");
+      return;
+    }
+    jsonCmdReceiveHandler(jsonCmdReceive);
+    serializeJson(jsonFeedback, outputString);
+    server.send(200, "application/json", outputString);
+    outputString = "";
+    jsonFeedback.clear();
+    jsonCmdReceive.clear();
+  });
+
   // Start server
   server.begin();
   Serial.println("Server Starts.");
@@ -64,6 +114,7 @@ void setup() {
   delay(1000);
   Serial.begin(BAUD_RATE);
   Serial.println("device starting...");
+  SerialCam.begin(CAM_UART_BAUD, SERIAL_8N1, CAM_UART_RX, CAM_UART_TX);
 
   Wire.begin(I2C_SDA, I2C_SCL);
   Wire.setClock(400000);
@@ -533,6 +584,36 @@ static void cmdClearNvs(const JsonDocument& c){
   nvs_flash_init();
 }
 
+// T:901 — camera metadata (same shape over UART and /api/cmd).
+static void cmdCamStatus(const JsonDocument& c){
+  jsonFeedback.clear();
+  jsonFeedback["T"] = CMD_CAM_STATUS;
+  jsonFeedback["present"] = camPresent;
+  jsonFeedback["ip"] = camIp;
+  jsonFeedback["age_ms"] = camPresent ? (millis() - camLastSeenMs) : 0;
+  serializeJson(jsonFeedback, outputString);
+  Serial.println(outputString);
+}
+
+// T:902 — ask the camera to change stream resolution ({"w":..,"h":..}).
+static void cmdCamRes(const JsonDocument& c){
+  int w = c["w"] | 320;
+  int h = c["h"] | 240;
+  JsonDocument out;
+  out["cmd"] = "res";
+  out["w"] = w;
+  out["h"] = h;
+  String line;
+  serializeJson(out, line);
+  SerialCam.println(line);
+  jsonFeedback.clear();
+  jsonFeedback["T"] = CMD_CAM_RES;
+  jsonFeedback["w"] = w;
+  jsonFeedback["h"] = h;
+  serializeJson(jsonFeedback, outputString);
+  Serial.println(outputString);
+}
+
 static const CmdEntry CMD_TABLE[] = {
   {CMD_UGV_CTRL,                 cmdUgvCtrl},
   {CMD_PT_CTRL,                  cmdPtCtrl},
@@ -553,6 +634,8 @@ static const CmdEntry CMD_TABLE[] = {
   {CMD_SET_INTERPOLATION_PARAMS, cmdSetInterpolationParams},
   {CMD_SET_GAIT_PARAMS,          cmdSetGaitParams},
   {CMD_GAIT_ENGINE,              cmdGaitEngine},
+  {CMD_CAM_STATUS,                cmdCamStatus},
+  {CMD_CAM_RES,                   cmdCamRes},
   {CMD_SET_COLOR,                cmdSetColor},
   {CMD_DISPLAY_SINGLE,           cmdDisplaySingle},
   {CMD_DISPLAY_UPDATE,           cmdDisplayUpdate},
@@ -602,12 +685,38 @@ void jsonCmdReceiveHandler(const JsonDocument& jsonCmdInput){
   }
 }
 
+// Line reader for the ESP32-CAM UART: the camera announces
+// {"cam":"hello","ip":"..."} when it joins the AP and answers {"cmd":"ping"}
+// with {"cam":"pong"}. Only cam->main messages carry state here.
+void camCtrl() {
+  static String buf;
+  while (SerialCam.available() > 0) {
+    char ch = SerialCam.read();
+    if (ch == '\n') {
+      JsonDocument doc;
+      if (deserializeJson(doc, buf) == DeserializationError::Ok) {
+        const char* kind = doc["cam"];
+        if (kind != nullptr) {
+          camPresent = true;
+          camLastSeenMs = millis();
+          const char* ip = doc["ip"];
+          if (ip != nullptr) camIp = String(ip);
+        }
+      }
+      buf = "";
+    } else if (buf.length() < 200) {
+      buf += ch;
+    }
+  }
+}
+
 void serialCtrl() {
   static String receivedData;
 
   while (Serial.available() > 0) {
     char receivedChar = Serial.read();
     receivedData += receivedChar;
+    lastUartRxMs = millis();  // any RX byte = the RPi link is alive
 
     // Detect the end of the JSON string based on a specific termination character
     if (receivedChar == '\n') {
@@ -635,6 +744,7 @@ void serialCtrl() {
 void loop() {
   // put your main code here, to run repeatedly:
   serialCtrl();
+  camCtrl();
   server.handleClient();
 
   if (steadyMode == 1) {

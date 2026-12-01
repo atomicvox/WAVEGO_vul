@@ -31,6 +31,8 @@ The upper computer communicates with the lower computer (the robot's driver base
 - Voice assistant (Xiaomi MiMo cloud ASR + TTS spoken feedback → phrase grammar → robot commands; offline Moonshine fallback)
 - VLM goal control (onboard Intern-Decision decision engine, software-verified goal sessions)
 - Telemetry tab (realtime joint positions, battery, host sensors, host/client error rings)
+- UART-first control with WiFi fallback: the Pi talks GPIO UART by default; when it is unwired the same JSON commands go to the ESP32 over its own AP (`transport.py`)
+- External ESP32-CAM feed over WiFi: MJPEG on the robot AP, auto-discovered via T:901, shown in the dashboard with an ESP32-CAM badge (`camera.espcam_url` to pin one)
 - Control bypass API (`/api/cmd`, `/api/status`, `/api/cv`, `/api/config`, `/api/telemetry`, `/api/vlm`)
 - Unified tabbed web UI with runtime Settings page
 - Embodied agent (`agent/`): VLM proposes hex states, deterministic validator is the sole motion authority, token-auth dashboard with estop-only write — see [Embodied agent](#embodied-agent)
@@ -47,6 +49,7 @@ The upper computer communicates with the lower computer (the robot's driver base
 - [Sending Commands](#sending-commands)
 - [Creating Custom Actions](#creating-custom-actions)
 - [Camera Installation and Usage](#camera-installation-and-usage)
+- [Transport Fallback and ESP32-CAM](#transport-fallback-and-espcam)
 - [Onboard Services & API](#onboard-services--api)
 - [Embodied agent](#embodied-agent)
 
@@ -57,6 +60,7 @@ The upper computer communicates with the lower computer (the robot's driver base
 | `ugv_rpi/` | Raspberry Pi upper-computer app (Flask + WebRTC + OpenCV/MediaPipe) — see [`ugv_rpi/README.md`](./ugv_rpi/README.md) |
 | `ugv_rpi/voice/` | Persistent voice assistant (Moonshine ONNX ASR + phrase grammar) — installer: `ugv_rpi/install_voice.sh` |
 | `ugv_rpi/vlm_ctrl/` | VLM goal control: onboard Intern-Decision engine, verification stack, latency benchmark — installer: `ugv_rpi/install_vlm.sh` |
+| `espcam/` | External ESP32-CAM firmware: joins the robot AP, MJPEG `/stream`, UART status link — see [`espcam/README.md`](./espcam/README.md) |
 | `agent/` | Embodied agent stack: hex validator, safety gates, VLM client, dashboard, learner — installer: `agent/install_agent.sh` |
 | `wavego_agent/` | Motion supervisor library: semantic-command validation, behavior layer, ESP32 translation, single UART owner — consumed by `pet/` |
 | `pet/` | WAVEGO Pet app: Qwen3-VL vision, brain/persona, display — drives the robot through `wavego_agent` — installer: `pet/install_pet.sh` |
@@ -446,6 +450,24 @@ A local autonomy stack built on one rule: **the model proposes, the validator di
 `run.sh` flags: `--token X` (or `AGENT_TOKEN` env), `--port N`, `--host H`, `--once` (single cycle, no dashboard), `--no-loop` (dashboard only, simulate — the main app keeps the UART). Ctrl-C always halts the robot and releases the port.
 
 **Run without installing** (dev): `python -m agent.serve --token dev --simulate` (no hardware), or `python -m agent.loop --simulate --once` for a single cycle. Tests: `python agent/test_validator.py && python agent/test_safety.py && python agent/test_learner.py && python agent/test_dashboard.py`.
+
+## Transport Fallback and ESP32-CAM
+
+The command path is **GPIO UART first** (`/dev/ttyAMA0` on the Pi5,
+115200). When the UART cannot open, the Pi falls back to the ESP32's own
+WiFi AP (`ESP32_WIFI_URL`, default `http://192.168.4.1`) and sends the
+**identical JSON** to `POST /api/cmd`; `GET /api/status` reports
+transport, wifi and camera metadata. Both transports share one command
+protocol and one failsafe semantics — see `ugv_rpi/transport.py`.
+
+The dashboard's video source resolves in this order (`GET /api/camera`):
+`camera.espcam_url` setting → fresh ESP32-CAM discovered over T:901 →
+the Raspberry Pi camera. The optional external ESP32-CAM module streams
+MJPEG over WiFi while its UART only carries status/config:
+
+```bash
+cd espcam && pio run -t upload   # full wiring + protocol: espcam/README.md
+```
 
 ## Camera Installation and Usage
 The RPi app auto-detects cameras at startup in this order: **USB → CSI → OAK (depthai)**.

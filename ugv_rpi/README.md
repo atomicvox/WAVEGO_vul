@@ -89,6 +89,7 @@ For programs on or off the Raspberry Pi that need to drive the robot or read sen
 | `/api/telemetry` | GET | realtime snapshot: polled joint positions (T:106 @1 Hz, `joints.fb`[12] + timestamp), battery, last raw ESP32 feedback, RPi cpu/temp/ram/rssi, video FPS, CV mode, and the last 50 host errors (logging ≥WARNING + Flask exceptions, bounded ring). Consumed by the Telemetry tab |
 | `/api/status` | GET | sensor/status snapshot: ESP32 battery voltage + last raw feedback, gait-engine state (last T:117 / last T:-117 completion), RPi CPU/temp/RAM/RSSI, video FPS + stream URLs, CV mode |
 | `/video_feed` | GET | MJPEG camera stream (consume directly from any client) |
+| `/api/camera` | GET | resolved video source for the dashboard: `{"mode":"pi"\|"espcam","present":bool,"stream_url":str}` — settings override (`camera.espcam_url`) beats a fresh ESP32-CAM discovered via T:901 (cached ≤120 s), else the Pi camera. Empty `stream_url` = same-origin `/video_feed` |
 | `/offer` | POST | WebRTC signaling for the camera |
 
 Example from another machine:
@@ -212,6 +213,7 @@ All runtime settings live in **`config.yaml`**:
 | `base_config` | `robot_name`, `main_type` (2), `module_type` (0), `use_lidar`, `extra_sensor` | identity & hardware options |
 | `args_config` | `max_speed`, `slow_speed`, `min/mid/max_rate` | speed scaling for keyboard/web pad |
 | `video` | `default_res_w/h` (640×480), `default_quality` | camera output |
+| `camera` | `espcam_url` (default empty) | pin the dashboard feed to an external ESP32-CAM stream URL (`http://<ip>:81/stream`); empty = auto-discovery via T:901, then the Pi camera |
 | `cv` | `color_lower/upper`, `default_color`, `track_*_iterate`, `track_spd_rate`, `aimed_error`, `min_radius`, `person_*` (follow mode: confidence, deadzone, far/near ratio, lost frames, class id) | color tracking, person following & CV tuning |
 | `audio_config` | `audio_output`, `default_volume`, `min_time_bewteen_play` | audio behavior |
 | `code` / `fb` | numeric UI command/feedback codes | contract with `control.js` |

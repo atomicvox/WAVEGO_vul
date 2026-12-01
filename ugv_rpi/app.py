@@ -31,8 +31,18 @@ else:
         else:
             base = BaseController('/dev/serial0', 115200)
     except Exception as e:
-        print(f"serial open failed ({e}) — running disconnected")
-        base = NullBaseController()
+        # UART absent (unwired GPIO / adapter missing): fall back to the
+        # ESP32’s own WiFi AP endpoint before giving up entirely. The
+        # command JSON is identical on both transports.
+        from transport import WifiBaseController, probe_wifi, DEFAULT_ESP32_WIFI_URL
+
+        wifi_url = os.environ.get("ESP32_WIFI_URL", DEFAULT_ESP32_WIFI_URL)
+        if probe_wifi(wifi_url):
+            print(f"uart unavailable ({e}) — WiFi fallback: {wifi_url}")
+            base = WifiBaseController(wifi_url)
+        else:
+            print(f"serial open failed ({e}) and WiFi fallback unreachable — running disconnected")
+            base = NullBaseController()
 
 threading.Thread(target=lambda: base.breath_light(15), daemon=True).start()
 
@@ -70,6 +80,7 @@ import logging
 import cv_ctrl
 import os_info
 from settings_api import get_settings, validate_patch, apply_patch
+from camera_feed import handle_robot_feedback, resolve_via_controller
 from collections import deque
 
 # Get system info
@@ -102,6 +113,9 @@ def _gait_status():
 
 
 def _on_feedback(data):
+    # T:901 carries external-camera state (camera_feed module).
+    if handle_robot_feedback(data):
+        return
     t = data.get('T')
     if t == 117:
         GAIT['last_cmd'] = data
@@ -200,7 +214,7 @@ def generate_frames():
 # Route to render the HTML template
 @app.route('/')
 def index():
-    return render_template('index.html')
+    return render_template('index.html', camera=resolve_via_controller(base, f))
 
 @app.route('/config')
 def get_config():
@@ -670,6 +684,13 @@ def api_vlm():
 def api_vlm_stop():
     body, code = _vlm_proxy('/api/vlm/stop', {})
     return jsonify(body), code
+
+
+@app.route('/api/camera')
+def api_camera():
+    """Which camera feed the dashboard should show: settings override >
+    live ESP32-CAM probe (T:901 over the active transport) > Pi camera."""
+    return jsonify(success=True, camera=resolve_via_controller(base, f))
 
 
 @app.route('/api/config', methods=['GET', 'POST'])

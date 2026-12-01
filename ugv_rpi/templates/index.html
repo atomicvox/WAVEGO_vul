@@ -84,7 +84,7 @@
                             </div>
                         </div>
                     </div>
-                    <div class="video"><img src="{{ url_for('video_feed') }}" width="640" height="480" alt="live camera feed"></div>
+                    <div class="video" data-camera-source="{{ camera.mode }}"><img src="{{ camera.stream_url or url_for('video_feed') }}" width="640" height="480" alt="live camera feed">{% if camera.mode == "espcam" %}<span class="cam-badge">ESP32-CAM</span>{% endif %}</div>
                         </div>
                 <div class="video_ctrl">
                     <div>

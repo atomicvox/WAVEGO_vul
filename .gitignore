@@ -22,3 +22,6 @@ ugv_rpi/releases/
 coverage.json
 coverage.lcov
 .coverage
+
+# PlatformIO build artifacts
+.pio/

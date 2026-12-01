@@ -104,6 +104,17 @@ static int timeOffset = 50;
 // {"T":117,"mode":1,"speed":0.5,"heading":0,"height":95,"stride":0,"distance":0}
 // completion event: {"T":-117,"done":true,"traveled":mm,"cycles":n}
 #define CMD_GAIT_ENGINE 117
+// ------------------------------------------------------------------
+// ESP32-CAM link (external camera module).
+// The camera is powered from the robot and joins the ESP32 AP for video
+// (MJPEG on http://<cam-ip>:81/stream); this UART carries control and
+// status only. GPIO16/17 = UART2 (free on this board: not used by the
+// bus servos 18/19, I2C 32/33, RGB 26, buzzer 21 or debug 12).
+#define CAM_UART_RX 17
+#define CAM_UART_TX 16
+#define CAM_UART_BAUD 115200
+#define CMD_CAM_STATUS 901
+#define CMD_CAM_RES 902
 
 
 // id 0 -> left LED

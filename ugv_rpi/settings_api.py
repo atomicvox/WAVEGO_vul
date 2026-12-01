@@ -20,6 +20,7 @@ SPEC = {
     "args_config.mid_rate":   (_FLOAT, 0.0,  1.0),
     "args_config.max_rate":   (_FLOAT, 0.0,  1.0),
     "base_config.robot_name": (_STR,     1,   32),
+    "camera.espcam_url":     (_STR,     0,  128),
 }
 def get_settings(config):
     out = {}

@@ -332,6 +332,25 @@ class BaseController:
 		data = {"T":201,"set":[id, r, g, b]}
 		self.send_command(data)
 
+	def breath_light(self, input_time):
+		"""Pulse the RGB LEDs for input_time seconds (T:201).
+
+		app.py starts this in a daemon thread at boot; BaseController
+		formerly had no such method, so that thread died with an
+		AttributeError on every real-robot boot."""
+		import math
+		end = time.time() + max(0.0, float(input_time))
+		t = 0.0
+		while time.time() < end:
+			phase = math.sin(t) * 0.5 + 0.5
+			v = int(phase * 64)
+			self.rgb_light(0, v, 0, 64 - v)
+			self.rgb_light(1, 64 - v, 0, v)
+			time.sleep(0.15)
+			t += 0.6
+		self.rgb_light(0, 0, 0, 0)
+		self.rgb_light(1, 0, 0, 0)
+
 	def gimbal_dev_close(self):
 		self.ser.close()
 
