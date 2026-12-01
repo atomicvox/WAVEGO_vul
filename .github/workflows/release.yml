@@ -25,7 +25,7 @@ jobs:
       - name: Install agent + test deps
         run: |
           pip install -r agent/requirements.txt
-          pip install pytest pyyaml flask flask-socketio pyserial numpy requests pydantic ruff
+          pip install pytest pyyaml flask flask-socketio pyserial numpy requests pydantic ruff opencv-python-headless
 
       - name: Lint (ruff)
         run: ruff check .
