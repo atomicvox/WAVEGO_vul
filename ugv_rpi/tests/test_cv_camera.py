@@ -12,9 +12,12 @@ import os
 import sys
 import types
 
-import cv2
 import numpy as np
 import pytest
+
+# The CI "pure subset" job deliberately installs no OpenCV; without this the
+# module import errors instead of skipping and fails collection.
+cv2 = pytest.importorskip("cv2", reason="opencv not installed (pure-subset CI env)")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
