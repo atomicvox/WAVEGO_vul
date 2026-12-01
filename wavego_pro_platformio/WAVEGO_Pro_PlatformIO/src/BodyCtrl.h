@@ -32,6 +32,10 @@ private:
                                 0, 0, 0, 0, 0, 0, 0, 0};
     gait::Engine engine_;
     bool engineDonePending_ = false;
+    // Assembly/debug mode (jumper GPIO12 -> 3V3). Was a file-scope global in
+    // BodyCtrl.cpp that nothing ever assigned, so both guards built on it
+    // (`!debugMode && !funcMode` / `debugMode || funcMode`) were dead code.
+    bool debugMode_ = false;
 
 public:
     BodyCtrl() {
@@ -96,6 +100,11 @@ public:
     // vector so the two locomotion paths never fight.
     void configureEngine(const gait::Params& p);
     bool engineActive() { return engine_.active(); }
+    // Assembly mode. While on, the gait/balance/engine paths stand down so
+    // raw servo calibration (T:102/103) is not fought by robotCtrl(). Set by
+    // wireDebugDetect() in main.cpp on the rising edge of the GPIO12 jumper.
+    void setDebugMode(bool on) { debugMode_ = on; }
+    bool debugActive() const { return debugMode_; }
     gait::Engine& engine() { return engine_; }
     // One engine tick: writes engine cadence/geometry into the live WALK_*
     // variables and drives the existing gaitTypeCtrl IK path.

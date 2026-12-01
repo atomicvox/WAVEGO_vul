@@ -7,8 +7,11 @@
  *   -> {"cmd":"ping"}                    -> {"cam":"pong","ip":"..."}
  *   -> {"cmd":"status"}                  -> {"cam":"status","ip":...,"uptime_ms":...}
  *   -> {"cmd":"res","w":320,"h":240}     -> reconfigures the sensor framesize
- * On WiFi join the module announces {"cam":"hello","ip":"..."} once; the
- * robot's main ESP32 repeats it to the Raspberry Pi (T:901 reflects state).
+ * On WiFi join the module announces {"cam":"hello","ip":"..."} and repeats
+ * it every CAM_ANNOUNCE_MS; the robot's main ESP32 turns the latest one into
+ * T:901 state. Repeating matters: the robot only knows the cam exists from
+ * these lines, so a one-shot hello left it reporting "no camera" after the
+ * robot rebooted (or after a DHCP lease change) until the cam was power-cycled.
  *
  * Endpoints (WiFi):
  *   GET /         small status page
@@ -30,11 +33,14 @@
 
 #define FIRMWARE_VERSION "espcam-0.1.0"
 
+/* Re-announce interval: keeps the robot's camPresent/camLastSeenMs fresh. */
+#define CAM_ANNOUNCE_MS 10000
+
 WebServer server(80);
 bool camReady = false;
 String myIp;
 unsigned long bootMs = 0;
-bool announced = false;
+unsigned long lastAnnounceMs = 0;
 unsigned long wifiRetryMs = 0;
 
 /* AI-Thinker ESP32-CAM pin map (SD card unused, so its pins stay free). */
@@ -223,6 +229,19 @@ static void handleStream()
     streamLoop(client);
 }
 
+/* Announce our IP to the robot (it turns this into T:901 state). Called once
+ * on connect and then every CAM_ANNOUNCE_MS - see the header comment. */
+static void announceHello()
+{
+    JsonDocument r;
+    r["cam"] = "hello";
+    r["ip"] = myIp;
+    String line;
+    serializeJson(r, line);
+    Serial.println(line);
+    lastAnnounceMs = millis();
+}
+
 void setup()
 {
     bootMs = millis();
@@ -245,13 +264,7 @@ void setup()
         myIp = WiFi.localIP().toString();
         Serial.printf("joined, ip=%s\n", myIp.c_str());
         /* Announce to the robot so it can report us over T:901. */
-        JsonDocument r;
-        r["cam"] = "hello";
-        r["ip"] = myIp;
-        String line;
-        serializeJson(r, line);
-        Serial.println(line);
-        announced = true;
+        announceHello();
     } else {
         Serial.println("wifi join FAILED (will keep retrying)");
     }
@@ -272,15 +285,11 @@ void loop()
         }
         return;
     }
-    if (!announced && WiFi.status() == WL_CONNECTED) {
-        myIp = WiFi.localIP().toString();
-        JsonDocument r;
-        r["cam"] = "hello";
-        r["ip"] = myIp;
-        String line;
-        serializeJson(r, line);
-        Serial.println(line);
-        announced = true;
+    /* Keep the robot's camPresent fresh, and re-announce whenever our IP may
+     * have changed (a reconnect after an outage gets a fresh DHCP lease). */
+    myIp = WiFi.localIP().toString();
+    if (millis() - lastAnnounceMs >= CAM_ANNOUNCE_MS) {
+        announceHello();
     }
 
     uartCtrl();

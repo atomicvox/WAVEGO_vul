@@ -1,0 +1,23 @@
+# WAVEGO Pro custom partition table.
+#
+# The stock default.csv gives the app 0x140000 (1.25 MB), which the firmware
+# had grown to 90.9% of. This layout widens app0 to 0x280000 (2.5 MB, ~45%
+# used) by dropping the second OTA slot (app1) — the board is flashed over
+# USB/Type-C, never OTA — and puts app0 flush against the UNCHANGED spiffs
+# partition, so LittleFS (servo calibration + boot mission) survives the
+# partition-table change with no migration and no recalibration.
+#
+#   app0      0x010000 + 0x280000 = 0x290000  (meets spiffs)
+#   spiffs    0x290000 + 0x160000 = 0x3F0000  (same as default.csv)
+#   coredump  0x3F0000 + 0x010000 = 0x400000  (4 MB total)
+#
+# Offsets hardcoded in .github/workflows/release.yml (merge_bin + manifest)
+# are unchanged: bootloader 0x1000, partitions 0x8000, boot_app0 0xe000,
+# app0 0x10000. otadata is kept so boot_app0.bin still applies.
+#
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x5000,
+otadata,  data, ota,     0xe000,  0x2000,
+app0,     app,  ota_0,   0x10000, 0x280000,
+spiffs,   data, spiffs,  0x290000,0x160000,
+coredump, data, coredump,0x3F0000,0x10000,

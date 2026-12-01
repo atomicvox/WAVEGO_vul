@@ -13,6 +13,11 @@
 
 // pin for the buzzer
 #define BUZZER_PIN 21
+// idle level for the active buzzer (it sounds while the pin is driven LOW).
+// tone()/noTone() on arduino-esp32 3.x are async and end with ledcDetach(),
+// which leaves the pad high-Z — the pin must be re-claimed as GPIO and
+// driven to this level or the speaker rings forever.
+#define BUZZER_IDLE HIGH
 
 // pin for the debug
 #define DEBUG_PIN 12
@@ -54,6 +59,10 @@ static int timeOffset = 50;
 #define CMD_GET_JOINTS_ZERO 104
 // set joints zero pos array - [Coupling function]
 // {"T":105,"set":[511,511,511,511,511,511,511,511,511,511,511,511]}
+// "set" must be exactly 12 numbers in 0-1023, otherwise the command is
+// rejected (a short/absent array used to zero every calibration). The
+// accepted value is echoed as {"T":105,"set":[...]} and persisted to the
+// boot mission so it survives reboot; errors reply {"T":-105,"error":"..."}.
 #define CMD_SET_JOINTS_ZERO 105
 // get the current pos of all servos - [Coupling function]
 // {"T":106}
@@ -65,9 +74,11 @@ static int timeOffset = 50;
 
 // ctrl single joint angle
 // {"T":108,"joint":1,"angle":45}
+// joint must be 0-11, else {"T":-108,"error":"joint must be 0-11"}
 #define CMD_CTRL_JOINT_ANGLE 108
 // ctrl single joint radian
 // {"T":109,"joint":1,"rad":0.785}
+// joint must be 0-11, else {"T":-109,"error":"joint must be 0-11"}
 #define CMD_CTRL_JOINT_RAD 109
 // stand up
 // {"T":110}
@@ -88,12 +99,15 @@ static int timeOffset = 50;
 // test
 // single leg ctrl
 // {"T":113,"leg":1,"x":16,"y":90,"z":25}
+// leg must be 1-4, else {"T":-113,"error":"leg must be 1-4"}
 #define CMD_SINGLE_LEG_CTRL 113
 // stand up height ctrl
 // {"T":114,"h":95}
 #define CMD_STAND_UP_HEIGHT 114
 // set interpolaytion params
 // {"T":115,"delay":5,"iterate":0.02}
+// delay is clamped to 0-1000 ms (delay() takes uint32_t, so a negative value
+// would freeze the robot for ~49 days); iterate is applied only when 0 < x <= 1
 #define CMD_SET_INTERPOLATION_PARAMS 115
 // set gait params
 // {"T":116,"maxHeight":110,"minHeight":75,"height":95,"lift":9,"range":40,"acc":5,"extendedX":16,"extendedZ":25,"sideMax":30,"massAdjust":21}

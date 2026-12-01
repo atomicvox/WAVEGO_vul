@@ -1,5 +1,6 @@
 #include "BodyCtrl.h"
 #include "Config.h"
+#include <math.h>
 
 // define joints and servo id.
 // Legs:
@@ -133,12 +134,23 @@ float O_WLP = 1 - WALK_LIFT_PROP;
 float WALK_ACCx2 = WALK_ACC*2;
 float WALK_H_L = WALK_HEIGHT - WALK_LIFT;
 
+// --- input guards ---------------------------------------------------------
+// Joint targets come straight from JSON (T:108/109/114) and the IK below uses
+// acos/asin/sqrt, which return NaN/Inf as soon as a target is out of reach.
+// Anything non-finite or absurd is rejected so the caller keeps its last good
+// target: feeding NaN into round(map(...)) converts it to long (undefined
+// behaviour) and the wrapped result is then written to the servo bus.
+static bool servoAngleOk(double v) {
+    return isfinite(v) && v >= -1e6 && v <= 1e6;
+}
+
 // ctrl interface.
 // refer to OLED screen display for more detail information.
+// debugMode now lives on the BodyCtrl object (debugMode_) and is driven by
+// wireDebugDetect(); funcMode was removed - it was never assigned anywhere,
+// so every guard reading it was unreachable.
 int moveFB = 0;
 int moveLR = 0;
-int debugMode = 0;
-int funcMode  = 0;
 float gestureUD = 0;
 float gestureLR = 0;
 float gestureOffSetMax = 15;
@@ -200,6 +212,14 @@ void BodyCtrl::jointAngle(int joint, double angleW) {
     // joint: 0-11
     // angleW: 0-300
     // angle: 0-1023
+    if (joint < 0 || joint >= 12) {
+        Serial.print("jointAngle: joint out of range: ");
+        Serial.println(joint);
+        return;
+    }
+    if (!servoAngleOk(angleW)) {
+        return;
+    }
     int angle = round(map(angleW, 0, 300, 0, 1024));
     GoalPWM[joint] = angle * ServoDirection[joint] + ServoMiddlePWM[joint];
     sc.RegWritePos(jointID[joint], GoalPWM[joint], 0, 0);
@@ -210,6 +230,9 @@ void BodyCtrl::allJointAngle(double angleWs[]) {
     // angleW: 0-30
     // angle: 0-1023
     for (int i = 0; i < 12; i++) {
+        if (!servoAngleOk(angleWs[i])) {
+            continue;   // keep this joint's previous target
+        }
         int angle = round(map(angleWs[i], 0, 300, 0, 1024));
         GoalPWM[i] = angle * ServoDirection[i] + ServoMiddlePWM[i];
     }
@@ -224,6 +247,14 @@ void BodyCtrl::jointRad(int joint, double rad) {
     // joint: 1-12
     // rad: 0-5.23598
     // angle: 0-1023
+    if (joint < 0 || joint >= 12) {
+        Serial.print("jointRad: joint out of range: ");
+        Serial.println(joint);
+        return;
+    }
+    if (!servoAngleOk(rad)) {
+        return;
+    }
     int angle = round(BodyCtrl::mapDouble(rad, 0, 5.23598, 0, 1024));
     GoalPWM[joint] = angle * ServoDirection[joint] + ServoMiddlePWM[joint];
     sc.RegWritePos(jointID[joint], GoalPWM[joint], 0, 0);
@@ -472,6 +503,15 @@ void BodyCtrl::singleLegCtrl(uint8_t LegNum, double xPos, double yPos, double zP
       wiggleAlpha = 30;
       wiggleLen   = 31;
     }
+    else {
+      // T:113 with any other leg number used to fall through with
+      // *uninitialized* output indices and write through them: linkageBuffer
+      // is a 32-entry member and GoalAngle a 12-entry one, so an index >= 32
+      // corrupts the globals that follow the BodyCtrl object in .bss.
+      Serial.print("singleLegCtrl: leg out of range: ");
+      Serial.println(LegNum);
+      return;
+    }
   
     wigglePlaneIK(linkage_w, zPos, yPos, wiggleAlpha, wiggleLen);
     singleLegPlaneIK(linkage_s, linkage_a, linkage_c, linkage_d, linkage_e, xPos, linkageBuffer[wiggleLen], alphaOut, xPosBuffer, yPosBuffer);
@@ -480,6 +520,18 @@ void BodyCtrl::singleLegCtrl(uint8_t LegNum, double xPos, double yPos, double zP
     // jointAngle(NumW, linkageBuffer[wiggleAlpha]);
     // jointAngle(NumF, (90 - linkageBuffer[betaOut]));
     // jointAngle(NumB, linkageBuffer[alphaOut]);
+
+    // Out-of-reach targets make acos/asin/sqrt return NaN/Inf. Skip the frame
+    // instead of copying NaN into GoalAngle, where allJointAngle() would turn
+    // it into a long (undefined behaviour) and send the garbage to the bus.
+    if (!isfinite(linkageBuffer[wiggleAlpha]) ||
+        !isfinite(linkageBuffer[wiggleLen])   ||
+        !isfinite(linkageBuffer[alphaOut])    ||
+        !isfinite(linkageBuffer[xPosBuffer])  ||
+        !isfinite(linkageBuffer[yPosBuffer])  ||
+        !isfinite(linkageBuffer[betaOut])) {
+      return;
+    }
 
     GoalAngle[NumW] = linkageBuffer[wiggleAlpha];
     GoalAngle[NumF] = (90 - linkageBuffer[betaOut]);
@@ -780,8 +832,17 @@ void BodyCtrl::inputCmd(int fb, int lr){
 }
 
 void BodyCtrl::setInterpolationParams(int delayInput, float iterateInput){
-  STEP_DELAY   = delayInput;
-  STEP_ITERATE = iterateInput;
+  // T:115 is raw JSON: delay(STEP_DELAY) takes uint32_t, so -1 would freeze
+  // the loop for ~49 days and 2000000000 for ~23 days. Normal gait runs at
+  // 2-14 ms/tick, so 1000 ms/step is already far slower than any real use.
+  if (delayInput < 0)    { delayInput = 0; }
+  if (delayInput > 1000) { delayInput = 1000; }
+  STEP_DELAY = delayInput;
+  // a non-positive iterate would stall GLOBAL_STEP at a fixed phase; >1 would
+  // skip whole cycles. Out of range: keep the current value.
+  if (iterateInput > 0.0f && iterateInput <= 1.0f) {
+    STEP_ITERATE = iterateInput;
+  }
 }
 
 void BodyCtrl::setGaitParams(double maxHeight, double minHeight, double height, double lift, 
@@ -800,7 +861,7 @@ void BodyCtrl::setGaitParams(double maxHeight, double minHeight, double height, 
 
 void BodyCtrl::robotCtrl(){
   // move ctrl.
-  if(!debugMode && !funcMode){
+  if(!debugMode_){
     if(moveFB == 0 && moveLR == 0 && STAND_STILL == 0){
       standMassCenter(0, 0);
       allJointAngle(GoalAngle);
@@ -848,7 +909,7 @@ void BodyCtrl::configureEngine(const gait::Params& p){
 }
 
 void BodyCtrl::engineCtrl(){
-  if(debugMode || funcMode){
+  if(debugMode_){
     delay(1);         // never fight the debug/function modes
     return;
   }

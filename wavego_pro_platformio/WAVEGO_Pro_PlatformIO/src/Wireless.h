@@ -8,14 +8,10 @@
 #include <ArduinoJson.h>
 
 typedef void (*JsonCommandCallback)(const JsonDocument& jsonCmdInput);
-static uint8_t broadcastAddress[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-static uint8_t knownMacs[][6] = {
-    {0x24, 0x6F, 0x28, 0xAB, 0xCD, 0xEF},
-    {0x24, 0x6F, 0x28, 0x12, 0x34, 0x56}
-};
-static bool receivedFromKnownMac = false;
-// esp-now, on -> true, off -> false
-static bool espnowMode = true;
+// ESP-NOW peer filter and mode flag deliberately live in Wireless.cpp:
+// declared `static` in this header every translation unit got its OWN copy,
+// so T:411 flipping espnowMode from main.cpp would never have been seen by
+// the receive path. (An unused broadcastAddress[] lived here too - dropped.)
 
 class Wireless{
     public:
@@ -28,6 +24,9 @@ class Wireless{
         String getSTAIP();
 
         void espnowInit(bool longRange);
+    // Dispatch payloads queued by the ESP-NOW receive callback. Called from
+    // loop() so the command dispatcher never runs on the WiFi task.
+    void pollJsonCommands();
         bool setEspNowMode(int mode);
         void macStringToByteArray(const String& macString, uint8_t* byteArray);
         String macToString(uint8_t mac[6]);

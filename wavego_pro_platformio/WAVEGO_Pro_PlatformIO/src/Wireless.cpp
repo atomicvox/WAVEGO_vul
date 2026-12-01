@@ -1,9 +1,23 @@
 #include "Wireless.h"
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
 
 JsonCommandCallback jsonCommandCallback = nullptr;
 
 #define WIFI_MODE_NONE 0
 #define WIFI_MODE_AP_STA 1
+
+// ESP-NOW peer filter and mode flag. Moved here from Wireless.h, where they
+// were `static` and therefore duplicated per translation unit: a flag written
+// in this file was invisible to any other .cpp that included the header.
+// (broadcastAddress[] was declared there too and used nowhere - dropped.)
+static const uint8_t knownMacs[][6] = {
+    {0x24, 0x6F, 0x28, 0xAB, 0xCD, 0xEF},
+    {0x24, 0x6F, 0x28, 0x12, 0x34, 0x56}
+};
+static bool receivedFromKnownMac = false;
+// esp-now, on -> true, off -> false
+static bool espnowMode = true;
 
 // JsonCommandCallback jsonCommandCallback = nullptr;
 // JsonDocument jsonCmdReceiveEspnow;
@@ -14,12 +28,18 @@ JsonCommandCallback jsonCommandCallback = nullptr;
 // JsonCommandCallback jsonCommandCallback;
 JsonDocument jsonCmdReceiveEspnow;
 
+// --- ESP-NOW command queue -------------------------------------------------
+// The receive callback runs on the WiFi task, where LittleFS writes,
+// multi-second motion delays and Serial I/O would starve the AP and can trip
+// the task watchdog. Payloads are copied into this FreeRTOS queue in the
+// callback and dispatched by pollJsonCommands() from loop() instead.
+#define ESPNOW_QUEUE_LEN 8
+typedef struct espnow_msg {
+    char text[250];        // NUL-terminated: at most 249 payload bytes
+} espnow_msg_t;
+static QueueHandle_t espNowQueue = nullptr;
+static uint32_t espNowQueueDrops = 0;
 
-typedef struct struct_message {
-    char message[250];
-  } struct_message;
-struct_message espNowMessage;
-struct_message espNowMegsRecv;
 esp_now_peer_info_t peerInfo;
 
 int wifiMode = 1;
@@ -147,37 +167,68 @@ bool isKnownMac(const uint8_t *mac) {
 
 void OnDataRecv(const esp_now_recv_info *info, const uint8_t *data, int data_len) {
     if (!espnowMode) {
-        Serial.println("ESP-NOW is off, skip receiving data");
         return;
     }
 
     if (receivedFromKnownMac) {
         if (!isKnownMac(info->src_addr)) {
-            // Serial.println("Received data from unknown MAC address, skip processing");
-            // Serial0.println("Received data from unknown MAC address, skip processing");
             return;
         }
     }
 
-    // Optional firmware hardening (safe defaults). Set to 0 to restore stock behavior.
-    #define ESPNOW_HARDENING 1
-    #if ESPNOW_HARDENING
-        memset(&espNowMegsRecv, 0, sizeof(espNowMegsRecv));
-        size_t copy_len = (data_len < (int)sizeof(espNowMegsRecv)) ? (size_t)data_len : sizeof(espNowMegsRecv);
-        memcpy(&espNowMegsRecv, data, copy_len);
-    #else
-        memcpy(&espNowMegsRecv, data, sizeof(espNowMegsRecv));
-    #endif
-
-    Serial.print("Bytes received: "); Serial.println(data_len);
-
-    DeserializationError err = deserializeJson(jsonCmdReceiveEspnow, espNowMegsRecv.message);
-    if (err == DeserializationError::Ok && jsonCommandCallback != nullptr) {
-        jsonCommandCallback(jsonCmdReceiveEspnow);
+    if (espNowQueue == nullptr || data == nullptr || data_len <= 0) {
+        return;
     }
-} 
+
+    // Copy only: no parsing, no Serial, no blocking on the WiFi task.
+    // ESP-NOW allows payloads of up to 250 bytes, so the copy is capped at
+    // text[] - 1 and the buffer is zeroed first: the buffer therefore always
+    // keeps its NUL terminator and deserializeJson(const char*) cannot read
+    // past it. (The old copy allowed a full 250 bytes across a 250-byte
+    // array, overwriting the terminator.)
+    espnow_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
+    size_t copy_len = (size_t)data_len;
+    if (copy_len > sizeof(msg.text) - 1) {
+        copy_len = sizeof(msg.text) - 1;
+    }
+    memcpy(msg.text, data, copy_len);
+
+    if (xQueueSend(espNowQueue, &msg, 0) != pdTRUE) {
+        espNowQueueDrops++;   // counted here, logged from pollJsonCommands()
+    }
+}
+
+// Drains queued ESP-NOW payloads in loop() context — this is where the
+// command dispatcher (LittleFS, servos, delays, Serial) is safe to run.
+void Wireless::pollJsonCommands() {
+    if (espNowQueue == nullptr) {
+        return;
+    }
+    if (espNowQueueDrops > 0) {
+        Serial.print("ESP-NOW queue full, packets dropped: ");
+        Serial.println(espNowQueueDrops);
+        espNowQueueDrops = 0;
+    }
+    espnow_msg_t msg;
+    while (xQueueReceive(espNowQueue, &msg, 0) == pdTRUE) {
+        jsonCmdReceiveEspnow.clear();
+        DeserializationError err = deserializeJson(jsonCmdReceiveEspnow, msg.text);
+        if (err == DeserializationError::Ok && jsonCommandCallback != nullptr) {
+            jsonCommandCallback(jsonCmdReceiveEspnow);
+        }
+    }
+}
 
 void Wireless::espnowInit(bool longRange) {
+    if (espNowQueue == nullptr) {
+        espNowQueue = xQueueCreate(ESPNOW_QUEUE_LEN, sizeof(espnow_msg_t));
+        if (espNowQueue == nullptr) {
+            Serial.println("Error allocating ESP-NOW command queue");
+            return;
+        }
+    }
+
     if (longRange) {
         if (esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_LR) == ESP_OK) {
             Serial.println("Long Range Mode enabled for STA");

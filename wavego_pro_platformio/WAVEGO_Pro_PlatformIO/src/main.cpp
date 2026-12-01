@@ -44,6 +44,60 @@ bool steadyMode = 0; // steady mode
 unsigned long previousMillisFB = 0;
 const unsigned long intervalFB = 5000;
 
+// ---------------------------------------------------------------------------
+// Shared newline-delimited reader for UART0. serialCtrl() and runMission()
+// both go through it, so a mission can watch for an incoming command without
+// racing serialCtrl() for the bytes - and so a line can never grow without
+// bound: the old reader appended to an uncapped String, so a noise stream
+// with no '\n' grew it until the heap was exhausted.
+// ---------------------------------------------------------------------------
+static String uartLine;            // partial line being assembled
+static String uartPending;         // complete line waiting to be dispatched
+static bool uartPendingValid = false;
+static bool uartLineOverflow = false;
+static const size_t UART_LINE_MAX = 512;   // longest accepted command line
+
+// Drain whatever is on RX. Returns true once a complete, in-size line is
+// waiting in uartPending. The first complete line wins; further bytes stay in
+// the hardware buffer until the pending slot is consumed.
+static bool uartPoll() {
+  while (Serial.available() > 0) {
+    if (uartPendingValid) return true;
+    char c = (char)Serial.read();
+    lastUartRxMs = millis();        // any RX byte = the RPi link is alive
+    if (c == '\r') continue;        // tolerate CRLF
+    if (c == '\n') {
+      if (!uartLineOverflow) {
+        uartPending = uartLine;
+        uartPendingValid = true;
+      }
+      uartLine = "";
+      uartLineOverflow = false;
+      if (uartPendingValid) return true;
+      continue;
+    }
+    if (uartLineOverflow) continue; // still waiting for the terminator
+    if (uartLine.length() >= UART_LINE_MAX) {
+      // Over-long line: drop it instead of growing the String without bound.
+      uartLine = "";
+      uartLineOverflow = true;
+      continue;
+    }
+    uartLine += c;
+  }
+  return uartPendingValid;
+}
+
+// True when the pending line is an actual command. runMission() uses this to
+// tell a real interrupt apart from line noise: noise is discarded and the
+// mission keeps going, a command stops it and stays queued for serialCtrl().
+static bool uartPendingIsCommand() {
+  if (!uartPendingValid) return false;
+  JsonDocument probe;
+  if (deserializeJson(probe, uartPending) != DeserializationError::Ok) return false;
+  return probe["T"].is<int>();
+}
+
 // Create AsyncWebServer object on port 80
 WebServer server(80);
 
@@ -205,21 +259,35 @@ void buzzerCtrl(int freq, int duration) {
   tone(BUZZER_PIN, freq);
   delay(duration);
   noTone(BUZZER_PIN);
-  digitalWrite(BUZZER_PIN, HIGH);
+  // noTone() is asynchronous: the tone task still has to run
+  // ledcWriteTone(pin,0) + ledcDetach(), which leaves the pad high-Z.
+  // Yield until it does, then re-claim the pin as GPIO before driving the
+  // idle level — otherwise digitalWrite() is rejected with
+  // "IO 21 is not set as GPIO" and the active buzzer rings forever.
+  delay(2);
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, BUZZER_IDLE);
 }
 
 
-void wireDebugDetect(){
-  if(digitalRead(DEBUG_PIN) == HIGH){
-    bodyCtrl.jointMiddle();
+// Assembly/debug mode: jumper GPIO12 -> 3V3. Edge-triggered and non-blocking.
+// The old version spun in while(digitalRead(...)) delay(100), which froze
+// serial, web and gait for as long as the jumper was held - so the T:102/103
+// calibration commands this mode exists for could not actually be sent while
+// it was active. It also never set debugMode, so nothing was suppressed.
+static bool debugLatched = false;
 
+void wireDebugDetect(){
+  const bool engaged = (digitalRead(DEBUG_PIN) == HIGH);
+  if (engaged && !debugLatched) {
+    debugLatched = true;
+    bodyCtrl.setDebugMode(true);
+    bodyCtrl.jointMiddle();
     led.setColor(0, 255, 64, 0);
     led.setColor(1, 255, 64, 0);
-
-    while(digitalRead(DEBUG_PIN) == HIGH){
-      delay(100);
-    }
-    delay(1000);
+  } else if (!engaged && debugLatched) {
+    debugLatched = false;
+    bodyCtrl.setDebugMode(false);
     led.setColor(0, 255, 0, 64);
     led.setColor(1, 64, 0, 255);
   }
@@ -242,13 +310,25 @@ void runMission(String missionName, int intervalTime, int loopTimes) {
   intervalTime = intervalTime - timeOffset;
   if (intervalTime < 0) {intervalTime = 0;}
   int j = 1;
+  bool interrupted = false;
   while (true) {
     Serial.print("Running loop: ");
     Serial.println(j);
     int i = 1;
     while (true) {
-      if (Serial.available() > 0) {
-        break;
+      // A mission is interrupted only by a complete JSON command line.
+      // The old test was `Serial.available() > 0`, so one stray byte - e.g.
+      // Raspberry Pi UART noise during power-on - abandoned the boot mission
+      // before its T:400 step and left the AP unconfigured. Line noise is now
+      // consumed and discarded here instead, and a real command still stops
+      // the mission (it stays queued for serialCtrl() to run afterwards).
+      if (uartPoll()) {
+        if (uartPendingIsCommand()) {
+          interrupted = true;
+          break;
+        }
+        uartPending = "";
+        uartPendingValid = false;   // noise: drop it and keep draining
       }
       if (runStep(missionName, i)) {
         Serial.print("Step: ");
@@ -259,6 +339,10 @@ void runMission(String missionName, int intervalTime, int loopTimes) {
         Serial.println("Mission Completed.");
         break;
       }
+    }
+    if (interrupted) {
+      Serial.println("Mission interrupted by a new command.");
+      break;
     }
     j++;
     if (j > loopTimes && j != -1) {
@@ -292,11 +376,29 @@ static void cmdJointMiddle(const JsonDocument& c){
   bodyCtrl.jointMiddle();
 }
 
+// T:102/103 are raw writes to the servo bus: only legal in assembly mode
+// (GPIO12 jumpered to 3V3), which is what the README has always promised but
+// the firmware never enforced.
+static void assemblyModeRequired(int cmdType){
+  jsonFeedback["T"] = -cmdType;
+  jsonFeedback["error"] = "assembly mode required: hold GPIO12 to 3V3";
+  serializeJson(jsonFeedback, outputString);
+  Serial.println(outputString);
+}
+
 static void cmdReleaseTorque(const JsonDocument& c){
+  if (!bodyCtrl.debugActive()) {
+    assemblyModeRequired(CMD_RELEASE_TORQUE);
+    return;
+  }
   bodyCtrl.releaseTorque();
 }
 
 static void cmdSingleServoCtrl(const JsonDocument& c){
+  if (!bodyCtrl.debugActive()) {
+    assemblyModeRequired(CMD_SINGLE_SERVO_CTRL);
+    return;
+  }
   bodyCtrl.singleServoCtrl(c["id"], c["goal"], c["time"], c["spd"]);
 }
 
@@ -311,10 +413,55 @@ static void cmdGetJointsZero(const JsonDocument& c){
 }
 
 static void cmdSetJointsZero(const JsonDocument& c){
-  for (int i = 0; i < 12; i++) {
-    ServoMiddlePWM[i] = c["set"][i];
+  // T:105 is calibration: a missing/short/non-numeric "set" used to assign 0
+  // to every zero position, which sends all 12 servos to their end stop on the
+  // next motion command. Validate the whole array before touching anything.
+  JsonVariantConst set = c["set"];
+  if (!set.is<JsonArrayConst>() || set.size() != 12) {
+    jsonFeedback.clear();
+    jsonFeedback["T"] = - CMD_SET_JOINTS_ZERO;
+    jsonFeedback["error"] = "set must be an array of 12 positions";
+    serializeJson(jsonFeedback, outputString);
+    Serial.println(outputString);
+    return;
   }
-  bodyCtrl.setJointsZeroPosArray(ServoMiddlePWM);
+  JsonArrayConst arr = set.as<JsonArrayConst>();
+  int values[12];
+  for (size_t i = 0; i < 12; i++) {
+    if (!arr[i].is<double>()) {
+      jsonFeedback.clear();
+      jsonFeedback["T"] = - CMD_SET_JOINTS_ZERO;
+      jsonFeedback["error"] = "set values must be numbers";
+      serializeJson(jsonFeedback, outputString);
+      Serial.println(outputString);
+      return;
+    }
+    long v = lround(arr[i].as<double>());
+    if (v < 0 || v > 1023) {
+      jsonFeedback.clear();
+      jsonFeedback["T"] = - CMD_SET_JOINTS_ZERO;
+      jsonFeedback["error"] = "set values must be 0-1023";
+      serializeJson(jsonFeedback, outputString);
+      Serial.println(outputString);
+      return;
+    }
+    values[i] = (int)v;
+  }
+
+  bodyCtrl.setJointsZeroPosArray(values);
+  memcpy(ServoMiddlePWM, values, sizeof(ServoMiddlePWM));
+
+  jsonFeedback.clear();
+  jsonFeedback["T"] = CMD_SET_JOINTS_ZERO;
+  for (int i = 0; i < 12; i++) {
+    jsonFeedback["set"][i] = ServoMiddlePWM[i];
+  }
+  serializeJson(jsonFeedback, outputString);
+  Serial.println(outputString);
+  // Persist, and keep exactly one T:105 line: checkReplaceStep() swaps out the
+  // existing entry (appending on the first call), so the calibration survives
+  // reboot. The old appendStep() piled up one copy per calibration run.
+  filesCtrl.checkReplaceStep("boot", outputString);
 }
 
 static void cmdGetCurrentPos(const JsonDocument& c){
@@ -342,16 +489,38 @@ static void cmdSetCurrentPosZero(const JsonDocument& c){
   }
   serializeJson(jsonFeedback, outputString);
   Serial.println(outputString);
-  filesCtrl.appendStep("boot", outputString);
+  // replace rather than append: repeating T:107 used to add another T:105
+  // step to the boot mission every time (it had grown to two copies here).
+  filesCtrl.checkReplaceStep("boot", outputString);
 }
 
 static void cmdCtrlJointAngle(const JsonDocument& c){
-  bodyCtrl.jointAngle(c["joint"], c["angle"]);
+  // GoalPWM/ServoDirection/jointID are 12/16/12-entry members: an unchecked
+  // index is an arbitrary-offset write straight into .bss.
+  const int joint = c["joint"];
+  if (!c["joint"].is<int>() || joint < 0 || joint >= 12) {
+    jsonFeedback.clear();
+    jsonFeedback["T"] = - CMD_CTRL_JOINT_ANGLE;
+    jsonFeedback["error"] = "joint must be 0-11";
+    serializeJson(jsonFeedback, outputString);
+    Serial.println(outputString);
+    return;
+  }
+  bodyCtrl.jointAngle(joint, c["angle"]);
   bodyCtrl.moveTrigger();
 }
 
 static void cmdCtrlJointRad(const JsonDocument& c){
-  bodyCtrl.jointRad(c["joint"], c["rad"]);
+  const int joint = c["joint"];
+  if (!c["joint"].is<int>() || joint < 0 || joint >= 12) {
+    jsonFeedback.clear();
+    jsonFeedback["T"] = - CMD_CTRL_JOINT_RAD;
+    jsonFeedback["error"] = "joint must be 0-11";
+    serializeJson(jsonFeedback, outputString);
+    Serial.println(outputString);
+    return;
+  }
+  bodyCtrl.jointRad(joint, c["rad"]);
   bodyCtrl.moveTrigger();
 }
 
@@ -379,7 +548,18 @@ static void cmdBasicFunc(const JsonDocument& c){
 }
 
 static void cmdSingleLegCtrl(const JsonDocument& c){
-  bodyCtrl.singleLegCtrl(c["leg"], c["x"], c["y"], c["z"]);
+  // leg selects fixed index sets inside linkageBuffer/GoalAngle; anything
+  // outside 1-4 used to run the IK with uninitialized indices.
+  const int leg = c["leg"];
+  if (!c["leg"].is<int>() || leg < 1 || leg > 4) {
+    jsonFeedback.clear();
+    jsonFeedback["T"] = - CMD_SINGLE_LEG_CTRL;
+    jsonFeedback["error"] = "leg must be 1-4";
+    serializeJson(jsonFeedback, outputString);
+    Serial.println(outputString);
+    return;
+  }
+  bodyCtrl.singleLegCtrl(leg, c["x"], c["y"], c["z"]);
   bodyCtrl.moveTrigger();
 }
 
@@ -444,7 +624,6 @@ static void cmdDisplayClear(const JsonDocument& c){
 }
 
 static void cmdBuzzerCtrl(const JsonDocument& c){
-  tone(BUZZER_PIN, c["freq"]);
   buzzerCtrl(c["freq"], c["duration"]);
 }
 
@@ -668,6 +847,11 @@ static const CmdEntry CMD_TABLE[] = {
 };
 
 void jsonCmdReceiveHandler(const JsonDocument& jsonCmdInput){
+  // Start clean: feedback is per-command. Without this, a command that only
+  // prints to Serial (T:105/106/207/901 errors included) left its last payload
+  // in jsonFeedback, and the next /js or /api/cmd call for a command that
+  // doesn't set feedback would return that stale object.
+  jsonFeedback.clear();
   const int cmdType = jsonCmdInput["T"].as<int>();
   // Pose/locomotion commands reclaim control from the gait engine (the
   // engine is level-based exactly like T:111, so any takeover command
@@ -683,6 +867,14 @@ void jsonCmdReceiveHandler(const JsonDocument& jsonCmdInput){
       return;
     }
   }
+  // Nothing matched. Report it instead of swallowing the command: all three
+  // transports see this (UART prints it, /js and /api/cmd return it as the
+  // response body), so a typo'd or unsupported T: no longer looks accepted.
+  // The negative T is what /api/cmd?sync_ms=... waits for.
+  jsonFeedback["T"] = (cmdType > 0) ? -cmdType : cmdType;
+  jsonFeedback["error"] = "unknown command";
+  serializeJson(jsonFeedback, outputString);
+  Serial.println(outputString);
 }
 
 // Line reader for the ESP32-CAM UART: the camera announces
@@ -711,32 +903,22 @@ void camCtrl() {
 }
 
 void serialCtrl() {
-  static String receivedData;
+  if (!uartPoll()) return;
 
-  while (Serial.available() > 0) {
-    char receivedChar = Serial.read();
-    receivedData += receivedChar;
-    lastUartRxMs = millis();  // any RX byte = the RPi link is alive
+  String line = uartPending;   // take it - the pending slot is free again
+  uartPending = "";
+  uartPendingValid = false;
 
-    // Detect the end of the JSON string based on a specific termination character
-    if (receivedChar == '\n') {
-      // Now we have received the complete JSON string
-      DeserializationError err = deserializeJson(jsonCmdReceive, receivedData);
-      if (err == DeserializationError::Ok) {
-  			if (InfoPrint == 1) {
-  				Serial.print(receivedData);
-  			}
-        jsonCmdReceiveHandler(jsonCmdReceive);
-      } else {
-        // Handle JSON parsing error here
-        if (InfoPrint == 1) {
-          Serial.print("JSON parsing error: ");
-          Serial.println(err.c_str());
-        }
-      }
-      // Reset the receivedData for the next JSON string
-      receivedData = "";
+  DeserializationError err = deserializeJson(jsonCmdReceive, line);
+  if (err == DeserializationError::Ok) {
+    if (InfoPrint == 1) {
+      Serial.print(line);
     }
+    jsonCmdReceiveHandler(jsonCmdReceive);
+  } else if (InfoPrint == 1) {
+    // Handle JSON parsing error here
+    Serial.print("JSON parsing error: ");
+    Serial.println(err.c_str());
   }
 }
 
@@ -745,9 +927,18 @@ void loop() {
   // put your main code here, to run repeatedly:
   serialCtrl();
   camCtrl();
+  // ESP-NOW payloads are queued from the WiFi task and dispatched here, so
+  // LittleFS writes / motion delays / Serial never run inside that task.
+  wireless.pollJsonCommands();
   server.handleClient();
 
-  if (steadyMode == 1) {
+  // Sample the assembly-mode jumper BEFORE the motion pass so it takes effect
+  // on this iteration instead of one loop late.
+  wireDebugDetect();
+
+  if (bodyCtrl.debugActive()) {
+    delay(1);   // assembly mode: hold position and keep accepting commands
+  } else if (steadyMode == 1) {
     accXYZUpdate();
     bodyCtrl.balancing(ACC_X, ACC_Y);
   } else if (bodyCtrl.engineActive()) {
@@ -755,7 +946,6 @@ void loop() {
   } else {
     bodyCtrl.robotCtrl();
   }
-  wireDebugDetect();
 
   // one-shot gait-engine distance completion feedback (async, like T:-207)
   float engineTraveledMm = 0;

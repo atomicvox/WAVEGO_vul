@@ -7,20 +7,31 @@
 JsonDocument cmdJson;
 
 void FilesCtrl::init() {
-    if (!flashStatus) {
-        if (nvs_flash_init() == ESP_OK) {
-            Serial.println("nvs_flash_init() success");
-        } else {
-            Serial.println("nvs_flash_init() failed");
-            flash();
-        }
-        if (LittleFS.begin()) {
-            Serial.println("LittleFS.begin() success");
-        } else {
-            Serial.println("LittleFS.begin() failed");
-            flash();
-        }
+    if (flashStatus) {
+        return;
+    }
+
+    // NVS: only NO_FREE_PAGES / NEW_VERSION_FOUND need an erase, and they need
+    // the *NVS* partition erased — this branch used to call flash(), which
+    // formats LittleFS (the wrong store) and was a no-op anyway because
+    // flashStatus was still false at that point.
+    esp_err_t nvsErr = nvs_flash_init();
+    if (nvsErr == ESP_ERR_NVS_NO_FREE_PAGES || nvsErr == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        Serial.println("nvs_flash_init() stale, erasing NVS...");
+        nvs_flash_erase();
+        nvsErr = nvs_flash_init();
+    }
+    Serial.println(nvsErr == ESP_OK ? "nvs_flash_init() success" : "nvs_flash_init() failed");
+
+    // Mount, formatting the partition only if the mount itself fails
+    // (framework's format-on-fail path). A healthy FS is left untouched.
+    if (LittleFS.begin(true)) {
+        Serial.println("LittleFS.begin() success");
         flashStatus = true;
+    } else {
+        // Leave flashStatus false: T:399/format-based commands stay inert
+        // rather than running against an unmounted FS. The next boot retries.
+        Serial.println("LittleFS.begin() failed - mission files unavailable");
     }
 }
 
@@ -316,47 +327,68 @@ bool FilesCtrl::checkReplaceStep(String missionName, String jsonCmd) {
     }
 
     String _content = "";
+    String original = "";
     String line;
     bool replaced = false;
-    _content += file.readStringUntil('\n') + "\n";
+
+    // Intro line is always preserved verbatim.
+    line = file.readStringUntil('\n');
+    _content += line + "\n";
+    original += line + "\n";
 
     // Read and process each line
     while (file.available()) {
         line = file.readStringUntil('\n');
+        original += line + "\n";
         cmdJson.clear();
         DeserializationError lineErr = deserializeJson(cmdJson, line);
-
-        if (lineErr == DeserializationError::Ok && cmdJson["T"].as<int>() == targetT) {
-            replaced = true; // Mark as replaced for each matching line
-        } else {
-            _content += line + "\n"; // Keep the line if not matching
-            Serial.print("read: ");
-            Serial.println(cmdJson["T"].as<int>());
-            Serial.print("target: ");
-            Serial.println(targetT);
+        bool isTarget = (lineErr == DeserializationError::Ok &&
+                         cmdJson["T"].as<int>() == targetT);
+        if (!isTarget) {
+            _content += line + "\n";   // keep the line if not matching
+        } else if (!replaced) {
+            // FIRST match is swapped in at the SAME position. runMission()
+            // walks this file one step at a time, so dropping the line and
+            // re-appending it at the end would shift every following step and
+            // make the mission silently skip commands (a T:400 after a T:105
+            // would never run -> no WiFi on the next boot).
+            _content += jsonCmd + "\n";
+            replaced = true;
         }
+        // any further match is dropped, so repeated calibrations collapse
+        // into a single step instead of growing the file forever.
     }
     file.close();
 
-    // Write the updated content back to the file
-    file = LittleFS.open("/" + missionName + ".mission", "w");
-    if (!file) {
-        Serial.println("Error opening file for writing.");
-        return false;
+    bool wrote = false;
+    if (replaced && _content != original) {
+        // Only touch the flash when something actually changed: re-persisting
+        // the value that is already stored (every boot re-runs the T:105 and
+        // T:400 steps) must not rewrite the file.
+        file = LittleFS.open("/" + missionName + ".mission", "w");
+        if (!file) {
+            Serial.println("Error opening file for writing.");
+            return false;
+        }
+        file.print(_content);
+        file.close();
+        Serial.println("=== Edited File ===");
+        FilesCtrl::missionContent(missionName);
+        wrote = true;
     }
-    file.print(_content);
-    file.close();
+    cmdJson.clear();
 
-    // Append the new jsonCmd if replacement occurred
     if (replaced) {
-        appendStep(missionName, jsonCmd);
-        Serial.println("Step replaced successfully.");
-        return true;
-    } else {
-        appendStep(missionName, jsonCmd);
-        Serial.println("No matching step found to replace. Appended instead.");
+        if (wrote) {
+            Serial.println("Step replaced successfully.");
+        }
         return true;
     }
+
+    // No matching step yet: append the new jsonCmd.
+    appendStep(missionName, jsonCmd);
+    Serial.println("No matching step found to replace. Appended instead.");
+    return true;
 }
 
 String FilesCtrl::findCmdByType(String missionName, int cmdType) {
