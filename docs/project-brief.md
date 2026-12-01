@@ -75,6 +75,11 @@ height, stride, distance), `112` functions (sit/handshake/jump/steady), `1` diff
 3. ~~No coverage report~~ — 73 % line coverage + test-to-code map ingested into repowise
 4. Hardware bench verification of gait-engine mode tables (RUN stability, distance accuracy)
 5. ~~31 pre-existing ruff findings~~ — all fixed; dead-code flags mostly false positives (entry points, pin tables)
+6. **TODO: four agent runtime files at 0 % coverage** — `agent/missions/visual_pipeline.py`,
+   `agent/redteam_verdict.py`, `agent/runlog.py`, `agent/serve.py` (daemon/mission paths, hard to
+   unit-test as-is). Extract the pure decision logic (mission gating, verdict parsing, log-line
+   formatting, serve dispatch) behind injectable seams and add tests; track progress against
+   `coverage.json` — target ≥ 60 % per file. (`ugv_rpi/cv_ctrl.py` at 0.3 % stays item 2.)
 
 ## Docs map
 

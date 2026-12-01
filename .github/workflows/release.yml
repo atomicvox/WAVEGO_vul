@@ -25,8 +25,10 @@ jobs:
       - name: Install agent + test deps
         run: |
           pip install -r agent/requirements.txt
-          pip install pytest pyyaml flask flask-socketio pyserial numpy requests pydantic
+          pip install pytest pyyaml flask flask-socketio pyserial numpy requests pydantic ruff
 
+      - name: Lint (ruff)
+        run: ruff check .
       - name: Agent test suites
         run: |
           python agent/test_validator.py
