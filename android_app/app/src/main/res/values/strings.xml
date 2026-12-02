@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WAVEGO Pro</string>
+
+    <!-- tabs -->
+    <string name="tab_drive">Drive</string>
+    <string name="tab_camera">Camera</string>
+    <string name="tab_telemetry">Telemetry</string>
+    <string name="tab_settings">Settings</string>
+    <string name="tab_console">Console</string>
+
+    <!-- connection -->
+    <string name="label_host">Robot host</string>
+    <string name="hint_host">192.168.50.5</string>
+    <string name="label_port">Port</string>
+    <string name="hint_port">5000</string>
+    <string name="btn_connect">Connect</string>
+    <string name="btn_test">Test</string>
+    <string name="preset_hotspot">Hotspot 192.168.50.5</string>
+    <string name="status_disconnected">Not connected</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_online">Online</string>
+    <string name="status_offline">Offline</string>
+
+    <!-- drive -->
+    <string name="dpad_up">▲</string>
+    <string name="dpad_down">▼</string>
+    <string name="dpad_left">◀</string>
+    <string name="dpad_right">▶</string>
+    <string name="dpad_upleft">◤</string>
+    <string name="dpad_upright">◥</string>
+    <string name="dpad_downleft">◣</string>
+    <string name="dpad_downright">◢</string>
+    <string name="dpad_stop">STOP</string>
+    <string name="btn_stand">Stand</string>
+    <string name="label_height">Stand height</string>
+    <string name="label_gait">Gait engine (T:117)</string>
+    <string name="label_mode">Mode</string>
+    <string name="label_speed">Speed</string>
+    <string name="label_heading">Heading</string>
+    <string name="label_distance">Distance (mm, 0 = forever)</string>
+    <string name="btn_engine_start">Start</string>
+    <string name="btn_engine_stop">Stop</string>
+    <string name="label_functions">Functions (T:112)</string>
+    <string name="fn_staylow">Stay low</string>
+    <string name="fn_handshake">Handshake</string>
+    <string name="fn_jump">Jump</string>
+    <string name="fn_steady_on">Steady on</string>
+    <string name="fn_steady_off">Steady off</string>
+
+    <!-- camera -->
+    <string name="camera_placeholder">Camera not available\nStart the stream once the robot is online</string>
+    <string name="btn_stream_start">Start stream</string>
+    <string name="btn_stream_stop">Stop stream</string>
+    <string name="label_cv">Detection mode</string>
+    <string name="btn_cv_apply">Apply</string>
+    <string name="label_motion_lock">Motion lock</string>
+    <string name="label_ptz">Pan / tilt (T:133)</string>
+    <string name="label_pan">Pan</string>
+    <string name="label_tilt">Tilt</string>
+    <string name="btn_ptz_center">Center</string>
+
+    <!-- telemetry -->
+    <string name="label_battery">Battery</string>
+    <string name="label_rpi">Raspberry Pi</string>
+    <string name="label_esp32">ESP32</string>
+    <string name="label_joints">Joint positions (T:106)</string>
+    <string name="label_errors">Host errors</string>
+    <string name="btn_refresh">Refresh</string>
+
+    <!-- settings -->
+    <string name="label_connection">Connection</string>
+    <string name="label_robot_settings">Robot settings (/api/config)</string>
+    <string name="btn_load">Load</string>
+    <string name="btn_save">Save</string>
+    <string name="label_advanced">ESP32 system</string>
+    <string name="btn_reboot">Reboot robot</string>
+    <string name="btn_clear_nvs">Clear NVS</string>
+    <string name="confirm_reboot_title">Reboot the robot?</string>
+    <string name="confirm_reboot_msg">The ESP32 restarts and the WiFi access point drops for a few seconds.</string>
+    <string name="confirm_nvs_title">Clear NVS?</string>
+    <string name="confirm_nvs_msg">Erases the ESP32 non-volatile store (T:601). WiFi calibration stored in NVS is lost.</string>
+    <string name="btn_cancel">Cancel</string>
+    <string name="btn_ok">OK</string>
+
+    <!-- console -->
+    <string name="hint_json">{"T":207}</string>
+    <string name="btn_send">Send</string>
+    <string name="btn_clear_log">Clear log</string>
+</resources>

@@ -25,3 +25,14 @@ coverage.lcov
 
 # PlatformIO build artifacts
 .pio/
+
+# Android app (android_app/) — Gradle/build outputs and the locally
+# installed toolchain. Everything lives inside the repo so no build step
+# writes outside this workspace; regenerate the SDK with sdkmanager.
+android_app/.gradle/
+android_app/build/
+android_app/app/build/
+android_app/local.properties
+.android-sdk/
+.gradle-home/
+.android-build/

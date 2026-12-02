@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#0E141A</color>
+    <color name="surface">#161E26</color>
+    <color name="surface2">#223040</color>
+    <color name="accent">#00E5A0</color>
+    <color name="accent_pressed">#00B37D</color>
+    <color name="danger">#FF5A5F</color>
+    <color name="warning">#FFC145</color>
+    <color name="text_primary">#E8EEF4</color>
+    <color name="text_secondary">#8FA3B5</color>
+    <color name="divider">#2A3745</color>
+    <color name="ic_launcher_background">#0E141A</color>
+</resources>
