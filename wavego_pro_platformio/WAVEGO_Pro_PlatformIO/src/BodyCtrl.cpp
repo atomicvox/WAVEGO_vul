@@ -265,6 +265,25 @@ void BodyCtrl::moveTrigger(){
 }
 
 void BodyCtrl::stand() {
+
+    GoalAngle[0] = 45;
+    GoalAngle[1] = 45;
+    GoalAngle[2] = 0;
+
+    GoalAngle[3] = 0;
+    GoalAngle[4] = 45;
+    GoalAngle[5] = 45;
+
+    GoalAngle[6] = 45;
+    GoalAngle[7] = 45;
+    GoalAngle[8] = 0;
+
+    GoalAngle[9] = 0;
+    GoalAngle[10] = 45;
+    GoalAngle[11] = 45;
+
+    allJointAngle(GoalAngle);
+    /*
     BodyCtrl::jointAngle(0, 45);
     BodyCtrl::jointAngle(1, 45);
     BodyCtrl::jointAngle(2, 0);
@@ -282,6 +301,7 @@ void BodyCtrl::stand() {
     BodyCtrl::jointAngle(11, 45);
 
     BodyCtrl::moveTrigger();
+    */
 }
 
 // Simple Linkage IK:
