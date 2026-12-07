@@ -78,6 +78,7 @@ public:
     void wigglePlaneIK(double LA, double aIn, double bIn, uint8_t outputAlpha, uint8_t outputLen);
     void singleLegPlaneIK(double LS, double LA, double LC, double LD, double LE, double xIn, double yIn, uint8_t outputBeta, uint8_t outputX, uint8_t outputY);
     void singleLegCtrl(uint8_t LegNum, double xPos, double yPos, double zPos);
+    void standUp();
     void standUp(double cmdInput);
     void singleGaitCtrl(uint8_t LegNum, uint8_t statusInput, float cycleInput, float directionInput, double extendedX, double extendedZ);
     void simpleGait(float GlobalInput, float directionAngle, int turnCmd);

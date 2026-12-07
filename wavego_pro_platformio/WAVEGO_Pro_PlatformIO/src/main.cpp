@@ -525,7 +525,7 @@ static void cmdCtrlJointRad(const JsonDocument& c){
 }
 
 static void cmdStandUp(const JsonDocument& c){
-  bodyCtrl.stand();
+  bodyCtrl.standUp();
 }
 
 static void cmdBasicMove(const JsonDocument& c){

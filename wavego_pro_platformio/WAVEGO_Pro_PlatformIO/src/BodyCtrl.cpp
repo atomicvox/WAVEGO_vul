@@ -558,6 +558,10 @@ void BodyCtrl::singleLegCtrl(uint8_t LegNum, double xPos, double yPos, double zP
     GoalAngle[NumB] = linkageBuffer[alphaOut];
 }
 
+void BodyCtrl::standUp(){
+  standUp(WALK_HEIGHT);
+}
+
 void BodyCtrl::standUp(double cmdInput){
     singleLegCtrl(1, WALK_EXTENDED_X, cmdInput, WALK_EXTENDED_Z);
     singleLegCtrl(2, -WALK_EXTENDED_X, cmdInput, WALK_EXTENDED_Z);
