@@ -220,6 +220,7 @@ void BodyCtrl::jointAngle(int joint, double angleW) {
     if (!servoAngleOk(angleW)) {
         return;
     }
+    GoalAngle[joint] = angleW;
     int angle = round(map(angleW, 0, 300, 0, 1024));
     GoalPWM[joint] = angle * ServoDirection[joint] + ServoMiddlePWM[joint];
     sc.RegWritePos(jointID[joint], GoalPWM[joint], 0, 0);
@@ -238,6 +239,17 @@ void BodyCtrl::allJointAngle(double angleWs[]) {
     }
     sc.SyncWritePos(jointID, 12, GoalPWM, 0, speedArray);
 }
+
+void BodyCtrl::allJointAngle() {
+  allJointAngle(GoalAngle);
+}
+
+void BodyCtrl::updateGoalAngle(double angleWs[]){
+  for (int i = 0; i <12; i ++){
+    GoalAngle[i] = angleWs[i];
+  }
+}
+
 
 double BodyCtrl::mapDouble(double x, double in_min, double in_max, double out_min, double out_max) {
     return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
@@ -266,21 +278,8 @@ void BodyCtrl::moveTrigger(){
 
 void BodyCtrl::stand() {
 
-    GoalAngle[0] = 45;
-    GoalAngle[1] = 45;
-    GoalAngle[2] = 0;
-
-    GoalAngle[3] = 0;
-    GoalAngle[4] = 45;
-    GoalAngle[5] = 45;
-
-    GoalAngle[6] = 45;
-    GoalAngle[7] = 45;
-    GoalAngle[8] = 0;
-
-    GoalAngle[9] = 0;
-    GoalAngle[10] = 45;
-    GoalAngle[11] = 45;
+    static double angleWs[12] = {45,45,0,0,45,45,45,45,0,0,45,45};
+    updateGoalAngle(angleWs);
 
     allJointAngle(GoalAngle);
     /*

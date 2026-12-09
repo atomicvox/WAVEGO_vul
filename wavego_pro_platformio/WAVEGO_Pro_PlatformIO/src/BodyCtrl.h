@@ -69,6 +69,8 @@ public:
 
     void jointAngle(int joint, double angleW);
     void allJointAngle(double angleWs[]);
+    void allJointAngle();
+    void updateGoalAngle(double angleWs[]);
     double mapDouble(double x, double in_min, double in_max, double out_min, double out_max);
     void jointRad(int joint, double rad);
     void moveTrigger();
